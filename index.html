@@ -1,0 +1,119 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <title>Hand-Tracked Grid Builder</title>
+    <script src="https://aframe.io/releases/1.4.0/aframe.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js"></script>
+    <style>
+        body { margin: 0; overflow: hidden; background: #111; }
+        #canvas-container { position: absolute; top: 10px; left: 10px; z-index: 10; border: 2px solid #555; width: 180px; height: 135px; border-radius: 8px; overflow: hidden; }
+        #video-input { display: none; }
+        .instructions { position: absolute; bottom: 20px; left: 50%; transform: translateX(-50%); color: white; font-family: sans-serif; background: rgba(0,0,0,0.6); padding: 10px 20px; border-radius: 20px; pointer-events: none; }
+    </style>
+</head>
+<body>
+
+    <div id="canvas-container"><canvas id="output-canvas"></canvas></div>
+    <video id="video-input"></video>
+    <div class="instructions">Pinch to Place | Hover to Delete</div>
+
+    <a-scene>
+        <a-plane id="grid-plane" position="0 0 -4" rotation="-90 0 0" width="20" height="20" color="#222"></a-plane>
+        <a-grid id="visual-grid" visible="false" position="0 0.01 -4" rotation="-90 0 0" width="20" height="20" src="https://raw.githubusercontent.com/donmccurdy/aframe-extras/master/assets/grid.png"></a-grid>
+        
+        <a-sky color="#111"></a-sky>
+
+        <a-box id="ghost-block" width="0.5" height="0.5" depth="0.5" material="opacity: 0.5; transparent: true; color: #4CC3D9" visible="false"></a-box>
+
+        <a-entity id="block-container"></a-entity>
+
+        <a-camera position="0 1.6 0" look-controls-enabled="false" wasd-controls-enabled="false"></a-camera>
+    </a-scene>
+
+    <script>
+        const videoElement = document.getElementById('video-input');
+        const ghostBlock = document.getElementById('ghost-block');
+        const visualGrid = document.getElementById('visual-grid');
+        const blockContainer = document.getElementById('block-container');
+        const gridSize = 0.5; 
+        let isPinching = false;
+
+        function onResults(results) {
+            if (results.multiHandLandmarks && results.multiHandLandmarks.length > 0) {
+                // Show grid and ghost block when hand is detected
+                visualGrid.setAttribute('visible', 'true');
+                ghostBlock.setAttribute('visible', 'true');
+
+                const landmarks = results.multiHandLandmarks[0];
+                const indexTip = landmarks[8];
+                const thumbTip = landmarks[4];
+
+                // Map camera to 3D space
+                const rawX = (0.5 - indexTip.x) * 8;
+                const rawY = (0.5 - indexTip.y) * 5 + 1.5;
+                const rawZ = -4;
+
+                // Apply Snapping Logic
+                const snapX = Math.round(rawX / gridSize) * gridSize;
+                const snapY = Math.round(rawY / gridSize) * gridSize;
+                const snapZ = Math.round(rawZ / gridSize) * gridSize;
+
+                ghostBlock.setAttribute('position', `${snapX} ${snapY} ${snapZ}`);
+
+                // Pinch Detection
+                const distance = Math.sqrt(Math.pow(indexTip.x - thumbTip.x, 2) + Math.pow(indexTip.y - thumbTip.y, 2));
+
+                if (distance < 0.05 && !isPinching) {
+                    placeBlock(snapX, snapY, snapZ);
+                    isPinching = true;
+                    ghostBlock.setAttribute('material', 'color', '#FFC107'); // Change color on click
+                } else if (distance > 0.1) {
+                    isPinching = false;
+                    ghostBlock.setAttribute('material', 'color', '#4CC3D9');
+                }
+
+                checkDeletion(snapX, snapY, snapZ);
+            } else {
+                // Hide tools when no hand is seen
+                visualGrid.setAttribute('visible', 'false');
+                ghostBlock.setAttribute('visible', 'false');
+            }
+        }
+
+        function placeBlock(x, y, z) {
+            const block = document.createElement('a-box');
+            block.setAttribute('position', `${x} ${y} ${z}`);
+            block.setAttribute('width', '0.49'); // Slightly smaller to show separation
+            block.setAttribute('height', '0.49');
+            block.setAttribute('depth', '0.49');
+            block.setAttribute('color', '#EF2D5E');
+            block.classList.add('placed-block');
+            blockContainer.appendChild(block);
+        }
+
+        function checkDeletion(sx, sy, sz) {
+            const blocks = document.querySelectorAll('.placed-block');
+            blocks.forEach(block => {
+                const bPos = block.getAttribute('position');
+                // Since we are snapped, we can check for exact coordinate matches
+                if (bPos.x === sx && bPos.y === sy && bPos.z === sz && !isPinching) {
+                    // Delete block if we hover over it for a moment (handled by simple proximity here)
+                    // You could add a timer here to make deletion more intentional
+                    block.remove();
+                }
+            });
+        }
+
+        const hands = new Hands({locateFile: (file) => `https://cdn.jsdelivr.net/npm/@mediapipe/hands/${file}`});
+        hands.setOptions({maxNumHands: 1, modelComplexity: 1, minDetectionConfidence: 0.7, minTrackingConfidence: 0.7});
+        hands.onResults(onResults);
+
+        const camera = new Camera(videoElement, {
+            onFrame: async () => { await hands.send({image: videoElement}); },
+            width: 640, height: 480
+        });
+        camera.start();
+    </script>
+</body>
+</html>
